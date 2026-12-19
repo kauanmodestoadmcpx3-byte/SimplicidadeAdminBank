@@ -16,6 +16,7 @@ TOKEN = os.getenv("DISCORD_TOKEN")
 GUILD_ID = int(os.getenv("GUILD_ID", "0"))
 ROLE_ID = int(os.getenv("ROLE_ID", "0"))
 VERIFY_CHANNEL_ID = int(os.getenv("VERIFY_CHANNEL_ID", "0"))
+
 NICKNAME_TEMPLATE = os.getenv(
     "NICKNAME_TEMPLATE",
     "{username} | {city_id}"
@@ -24,25 +25,37 @@ NICKNAME_TEMPLATE = os.getenv(
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 
-if not all([TOKEN, SUPABASE_URL, SUPABASE_KEY]):
-    raise RuntimeError("Configure as variáveis de ambiente.")
+if not all([TOKEN, SUPABASE_URL, SUPABASE_KEY, GUILD_ID, ROLE_ID]):
+    raise RuntimeError("Configure as variáveis de ambiente corretamente.")
 
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
 intents = discord.Intents.default()
 bot = commands.Bot(command_prefix="!", intents=intents)
 
+guild_obj = discord.Object(id=GUILD_ID)
+
 
 @bot.event
 async def on_ready():
-    guild = discord.Object(id=GUILD_ID)
-    await bot.tree.sync(guild=guild)
-    print(f"Bot conectado: {bot.user}")
+    try:
+        bot.tree.copy_global_to(guild=guild_obj)
+        synced = await bot.tree.sync(guild=guild_obj)
+
+        print(f"Bot conectado: {bot.user}")
+        print(f"Comandos sincronizados: {len(synced)}")
+
+        for command in synced:
+            print(f"Comando disponível: /{command.name}")
+
+    except Exception as error:
+        print(f"Erro ao sincronizar comandos: {error}")
 
 
 @bot.tree.command(
     name="vincular",
-    description="Vincula sua conta ao personagem do RP."
+    description="Vincula sua conta ao personagem do RP.",
+    guild=guild_obj
 )
 @app_commands.describe(
     city_id="Seu ID da cidade",
@@ -79,9 +92,7 @@ async def vincular(
 
         player = result.data[0]
 
-        saved_code = player.get("verification_code")
-
-        if not saved_code or saved_code != codigo:
+        if not player.get("verification_code") or player["verification_code"] != codigo:
             await interaction.followup.send(
                 "Código incorreto. Confira o código no jogo.",
                 ephemeral=True
@@ -123,7 +134,7 @@ async def vincular(
 
         if role is None:
             await interaction.followup.send(
-                "Cargo de vinculado não encontrado. Avise a administração.",
+                "Cargo de vinculado não encontrado.",
                 ephemeral=True
             )
             return
@@ -158,7 +169,8 @@ async def vincular(
 
 @bot.tree.command(
     name="desvincular",
-    description="Desvincula um personagem do Discord."
+    description="Desvincula um personagem do Discord.",
+    guild=guild_obj
 )
 @app_commands.describe(city_id="ID da cidade")
 @app_commands.default_permissions(administrator=True)
@@ -169,6 +181,13 @@ async def desvincular(
     await interaction.response.defer(ephemeral=True)
 
     try:
+        if interaction.guild is None:
+            await interaction.followup.send(
+                "Execute dentro do servidor.",
+                ephemeral=True
+            )
+            return
+
         result = (
             supabase.table("players")
             .select("*")
@@ -188,9 +207,7 @@ async def desvincular(
 
         if discord_id:
             try:
-                member = await interaction.guild.fetch_member(
-                    int(discord_id)
-                )
+                member = await interaction.guild.fetch_member(int(discord_id))
                 role = interaction.guild.get_role(ROLE_ID)
 
                 if role:
@@ -235,3 +252,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
